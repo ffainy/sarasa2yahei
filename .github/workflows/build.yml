@@ -1,124 +1,231 @@
 name: build sarasa2yahei
+
 on:
   push:
+    branches: [main]
   schedule:
     - cron: '0 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-sarasa2yahei
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: be5invis/Sarasa-Gothic
 
 jobs:
-  job1:
-    runs-on: ubuntu-latest
-
-    outputs:
-      local_tag: ${{ steps.get_local_tag.outputs.tag }}
-      upstream_tag: ${{ steps.get_upstream_tag.outputs.tag }}
-      sc_download_url: ${{ steps.get_sc_download_url.outputs.url }}
-      cl_download_url: ${{ steps.get_cl_download_url.outputs.url }}
-
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
-      - name: Get Local Tag
-        id: get_local_tag
-        run: |
-          LOCAL_LATEST_TAG=$(curl -s https://api.github.com/repos/ffainy/sarasa2yahei/releases/latest | jq -r '.tag_name')
-          echo "tag=$LOCAL_LATEST_TAG" >> "$GITHUB_OUTPUT"
-          echo $LOCAL_LATEST_TAG
-
-      - name: Get Upstream Tag
-        id: get_upstream_tag
-        run: |
-          UPSTREAM_LATEST_TAG=$(curl -s https://api.github.com/repos/be5invis/Sarasa-Gothic/releases/latest | jq -r '.tag_name')
-          echo "tag=$UPSTREAM_LATEST_TAG" >> "$GITHUB_OUTPUT"
-          echo $UPSTREAM_LATEST_TAG
-
-      - name: Get SC Download URL
-        id: get_sc_download_url
-        run: |
-          DOWNLOAD_URL_SC=$(curl -s https://api.github.com/repos/be5invis/Sarasa-Gothic/releases/latest | jq -r '.assets[] | select(.name | contains("SarasaUiSC-TTF-Unhinted")) | .browser_download_url')
-          echo "url=$DOWNLOAD_URL_SC" >> "$GITHUB_OUTPUT"
-          echo $DOWNLOAD_URL_SC
-
-      - name: Get CL Download URL
-        id: get_cl_download_url
-        run: |
-          DOWNLOAD_URL_CL=$(curl -s https://api.github.com/repos/be5invis/Sarasa-Gothic/releases/latest | jq -r '.assets[] | select(.name | contains("SarasaUiCL-TTF-Unhinted")) | .browser_download_url')
-          echo "url=$DOWNLOAD_URL_CL" >> "$GITHUB_OUTPUT"
-          echo $DOWNLOAD_URL_CL
-
-  job2:
-    runs-on: ubuntu-latest
-    needs: job1
-    if: ${{ needs.job1.outputs.local_tag != needs.job1.outputs.upstream_tag }}
-
-    steps:
-      - name: Install Dependencies
-        run: |
-          sudo apt-get install -y fontforge python3-fontforge p7zip-full
-
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Download and Extract Sarasa Fonts
+      - name: Plan release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir /tmp/fonts
-          DL_DIR=/tmp/fonts
-          echo "DL_DIR=$DL_DIR" >> $GITHUB_ENV
-          mkdir /tmp/fonts/cl
-          DL_DIR_CL=/tmp/fonts/cl
-          echo "DL_DIR_CL=$DL_DIR_CL" >> $GITHUB_ENV
-          mkdir /tmp/fonts/sc
-          DL_DIR_SC=/tmp/fonts/sc
-          echo "DL_DIR_SC=$DL_DIR_SC" >> $GITHUB_ENV
-          cd $DL_DIR
-          echo $DL_DIR && echo $DL_DIR_CL && echo $DL_DIR_SC
-          curl -Lvo sc-fonts.7z ${{ needs.job1.outputs.sc_download_url }}
-          7z e sc-fonts.7z SarasaUiSC-Regular.ttf SarasaUiSC-Light.ttf SarasaUiSC-Bold.ttf
-          curl -Lvo cl-fonts.7z ${{ needs.job1.outputs.cl_download_url }}
-          7z e cl-fonts.7z SarasaUiCL-Regular.ttf SarasaUiCL-Light.ttf SarasaUiCL-Bold.ttf
-          for file in *; do
-            if [ -f "$file" ]; then
-              echo $file
+          set -euo pipefail
+
+          workdir="$(mktemp -d)"
+          release_json="$workdir/release.json"
+          gh api "repos/${UPSTREAM_REPO}/releases/latest" > "$release_json"
+
+          upstream_tag="$(jq -r '.tag_name // empty' "$release_json")"
+          if [ -z "$upstream_tag" ]; then
+            echo "::error::Could not resolve the latest upstream tag"
+            exit 1
+          fi
+          echo "upstream_tag=${upstream_tag}" >> "$GITHUB_OUTPUT"
+          echo "Upstream latest tag: ${upstream_tag}"
+          echo "Upstream assets:"
+          jq -r '.assets[].name' "$release_json" | sed 's/^/  /'
+
+          pick_asset() {
+            local family="$1"
+            local exact="^SarasaUi${family}-TTF-Unhinted-.*\.(7z|zip)$"
+            local loose="^SarasaUi${family}[-_].*\.(7z|zip)$"
+            local matches count
+            matches="$(jq -r --arg re "$exact" '.assets[] | select(.name | test($re)) | .browser_download_url' "$release_json")"
+            if [ -z "$matches" ]; then
+              echo "::warning::No exact ${family} asset matched, retrying with a looser pattern"
+              matches="$(jq -r --arg re "$loose" '.assets[] | select(.name | test($re)) | .browser_download_url' "$release_json")"
             fi
+            count="$(printf '%s\n' "$matches" | awk 'NF { n++ } END { print n + 0 }')"
+            if [ "$count" -ne 1 ]; then
+              echo "::error::Expected exactly one ${family} archive, found ${count}"
+              echo "All upstream assets:"
+              jq -r '.assets[].name' "$release_json" | sed 's/^/  /'
+              return 1
+            fi
+            printf '%s\n' "$matches"
+          }
+
+          sc_url="$(pick_asset SC)"
+          cl_url="$(pick_asset CL)"
+          echo "sc_url=${sc_url}" >> "$GITHUB_OUTPUT"
+          echo "cl_url=${cl_url}" >> "$GITHUB_OUTPUT"
+          echo "SC archive: ${sc_url}"
+          echo "CL archive: ${cl_url}"
+
+          expected="$(printf '%s\n' \
+            "sc-unhinted-yahei-${upstream_tag}.7z" \
+            "sc-unhinted-simsun-${upstream_tag}.7z" \
+            "cl-unhinted-yahei-${upstream_tag}.7z" \
+            "cl-unhinted-simsun-${upstream_tag}.7z")"
+
+          build="true"
+          if existing="$(gh release view "$upstream_tag" --json assets --jq '.assets[] | [.name, (.size | tostring)] | @tsv' 2>/dev/null)"; then
+            build="false"
+            for name in $expected; do
+              size="$(printf '%s\n' "$existing" | awk -F '\t' -v n="$name" '$1 == n { print $2 }')"
+              if [ -z "$size" ] || [ "$size" -lt 1000000 ]; then
+                echo "::notice::Release ${upstream_tag} is incomplete (${name})"
+                build="true"
+                break
+              fi
+            done
+          fi
+          echo "build=${build}" >> "$GITHUB_OUTPUT"
+          if [ "$build" = "false" ]; then
+            echo "Release ${upstream_tag} already contains all expected assets; skipping build."
+          fi
+
+      - name: Keep scheduled workflow alive while idle
+        if: steps.plan.outputs.build != 'true'
+        run: |
+          set -euo pipefail
+          last_commit="$(git log -1 --format=%ct)"
+          now="$(date +%s)"
+          idle_days="$(( (now - last_commit) / 86400 ))"
+          if [ "$idle_days" -lt 45 ]; then
+            echo "Repository was active ${idle_days} day(s) ago; keepalive commit not needed."
+            exit 0
+          fi
+          date -u +%Y-%m-%dT%H:%M:%SZ > .keepalive
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .keepalive
+          git commit -m "chore: keep scheduled workflow alive [skip ci]"
+          git push
+
+      - name: Install dependencies
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y fontforge python3-fontforge p7zip-full python3-fonttools
+          command -v 7z
+          python3 -c "import fontforge, fontTools; print('fontforge + fonttools ready')"
+
+      - name: Download and extract upstream fonts
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          base=/tmp/fonts
+          rm -rf "$base"
+          mkdir -p "$base/sc" "$base/cl"
+
+          curl -fL --retry 3 --retry-delay 5 -o "$base/sc.7z" "${{ steps.plan.outputs.sc_url }}"
+          curl -fL --retry 3 --retry-delay 5 -o "$base/cl.7z" "${{ steps.plan.outputs.cl_url }}"
+          7z t "$base/sc.7z"
+          7z t "$base/cl.7z"
+
+          echo "SC archive contents:"
+          7z l -ba "$base/sc.7z" | sed 's/^/  /'
+          echo "CL archive contents:"
+          7z l -ba "$base/cl.7z" | sed 's/^/  /'
+
+          rm -rf "$base/sc-extract" "$base/cl-extract"
+          7z x -y -o"$base/sc-extract" "$base/sc.7z" > /dev/null
+          7z x -y -o"$base/cl-extract" "$base/cl.7z" > /dev/null
+
+          for pair in "SC:sc" "CL:cl"; do
+            family="${pair%%:*}"
+            lower="${pair##*:}"
+            for weight in Regular Light Bold; do
+              src="$(find "$base/${lower}-extract" -type f -name "SarasaUi${family}-${weight}.ttf" -print -quit)"
+              if [ -z "$src" ]; then
+                echo "::error::Upstream ${family} archive did not contain SarasaUi${family}-${weight}.ttf"
+                exit 1
+              fi
+              cp "$src" "$base/SarasaUi${family}-${weight}.ttf"
+            done
           done
 
-      - name: Generate Patched CL Fonts
+      - name: Patch fonts
+        if: steps.plan.outputs.build == 'true'
         run: |
+          set -euo pipefail
+          export FONT_DOWNLOAD_DIR=/tmp/fonts
           python3 exec_cl.py
-
-      - name: Compress CL Fonts
-        run: |
-          cd $DL_DIR_CL
-          7z a cl-unhinted-yahei-${{ needs.job1.outputs.upstream_tag }}.7z msyh*
-          7z a cl-unhinted-simsun-${{ needs.job1.outputs.upstream_tag }}.7z simsun*
-
-      - name: Generate Patched SC Fonts
-        run: |
           python3 exec_sc.py
 
-      - name: Compress SC Fonts
+      - name: Validate generated fonts
+        if: steps.plan.outputs.build == 'true'
         run: |
-          cd $DL_DIR_SC
-          7z a sc-unhinted-yahei-${{ needs.job1.outputs.upstream_tag }}.7z msyh*
-          7z a sc-unhinted-simsun-${{ needs.job1.outputs.upstream_tag }}.7z simsun*
+          set -euo pipefail
+          python3 validate_fonts.py "${{ steps.plan.outputs.upstream_tag }}" /tmp/fonts/cl /tmp/fonts/sc
+
+      - name: Package fonts
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          tag="${{ steps.plan.outputs.upstream_tag }}"
+          cd /tmp/fonts/cl
+          7z a "cl-unhinted-yahei-${tag}.7z" msyh*
+          7z a "cl-unhinted-simsun-${tag}.7z" simsun*
+          cd /tmp/fonts/sc
+          7z a "sc-unhinted-yahei-${tag}.7z" msyh*
+          7z a "sc-unhinted-simsun-${tag}.7z" simsun*
 
       - name: Calculate SHA1
+        if: steps.plan.outputs.build == 'true'
         run: |
-          cd $DL_DIR
-          find "$DL_DIR_CL" "$DL_DIR_SC" -type f -name "*.7z" > filelist.txt
-          while read -r file; do
-            filename=$(basename "$file")
-            sha1=$(sha1sum "$file" | awk '{print $1}')
-            echo "> - $filename: \`$sha1\`" >> sha1.txt
-          done < filelist.txt
+          set -euo pipefail
+          body=/tmp/fonts/sha1.txt
+          : > "$body"
+          for file in /tmp/fonts/cl/*.7z /tmp/fonts/sc/*.7z; do
+            filename="$(basename "$file")"
+            sha1="$(sha1sum "$file" | awk '{ print $1 }')"
+            printf '> - %s: `%s`\n' "$filename" "$sha1" >> "$body"
+          done
+          cat "$body"
 
-      - name: Release Assets
+      - name: Publish release
+        if: steps.plan.outputs.build == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          tag_name: ${{ needs.job1.outputs.upstream_tag }}
-          prerelease: false
-          name: sarasa2yahei-unhinted-${{ needs.job1.outputs.upstream_tag }}
-          body_path: ${{ env.DL_DIR }}/sha1.txt
+          token: ${{ github.token }}
+          tag_name: ${{ steps.plan.outputs.upstream_tag }}
+          name: sarasa2yahei-unhinted-${{ steps.plan.outputs.upstream_tag }}
+          body_path: /tmp/fonts/sha1.txt
+          make_latest: true
+          fail_on_unmatched_files: true
           files: |
-            ${{ env.DL_DIR_CL }}/*.7z
-            ${{ env.DL_DIR_SC }}/*.7z
+            /tmp/fonts/cl/*.7z
+            /tmp/fonts/sc/*.7z
 
-
+      - name: Record released upstream version
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          tag="${{ steps.plan.outputs.upstream_tag }}"
+          if [ -f .upstream-version ] && [ "$(cat .upstream-version)" = "$tag" ]; then
+            echo "Version marker already up to date."
+            exit 0
+          fi
+          printf '%s\n' "$tag" > .upstream-version
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .upstream-version
+          git commit -m "chore: record upstream ${tag} [skip ci]"
+          git push
