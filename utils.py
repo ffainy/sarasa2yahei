@@ -1,9 +1,21 @@
+import os
+
 import fontforge as ff
 
-DOWNLOAD_DIR = '/tmp/fonts'
-OUTPUT_DIR_CL = DOWNLOAD_DIR + '/cl'
-OUTPUT_DIR_SC = DOWNLOAD_DIR + '/sc'
+DOWNLOAD_DIR = os.environ.get('FONT_DOWNLOAD_DIR', '/tmp/fonts')
+OUTPUT_DIR_CL = os.environ.get('FONT_OUTPUT_DIR_CL', os.path.join(DOWNLOAD_DIR, 'cl'))
+OUTPUT_DIR_SC = os.environ.get('FONT_OUTPUT_DIR_SC', os.path.join(DOWNLOAD_DIR, 'sc'))
 COPYRIGHT = 'sarasa2yahei'
+
+# Upstream Sarasa UI family used by each regional variant.
+SOURCE_FAMILIES = {
+    'cl': 'SarasaUiCL',
+    'sc': 'SarasaUiSC',
+}
+
+
+def source_font(family, weight):
+    return os.path.join(DOWNLOAD_DIR, '%s-%s.ttf' % (SOURCE_FAMILIES[family], weight))
 
 
 def open_font(path):

@@ -3,9 +3,9 @@ import shutil as fs
 
 
 def gen_yahei_regular_sc():
-    fs.copy(utils.DOWNLOAD_DIR + '/SarasaUiSC-Regular.ttf', utils.DOWNLOAD_DIR + '/SarasaUiSC-Regular-ui.ttf')
+    fs.copy(utils.source_font('sc', 'Regular'), utils.DOWNLOAD_DIR + '/SarasaUiSC-Regular-ui.ttf')
 
-    font = utils.open_font(utils.DOWNLOAD_DIR + '/SarasaUiSC-Regular.ttf')
+    font = utils.open_font(utils.source_font('sc', 'Regular'))
     utils.remove_gasp(font)
     utils.set_cleartype(font)
     utils.set_yahei_regular_names(font)
@@ -18,9 +18,9 @@ def gen_yahei_regular_sc():
     font.generateTtc(utils.OUTPUT_DIR_SC + '/msyh.ttc', font_ui, ttcflags = ('merge'), layer = 1)
 
 def gen_yahei_light_sc():
-    fs.copy(utils.DOWNLOAD_DIR + '/SarasaUiSC-Light.ttf', utils.DOWNLOAD_DIR + '/SarasaUiSC-Light-ui.ttf')
+    fs.copy(utils.source_font('sc', 'Light'), utils.DOWNLOAD_DIR + '/SarasaUiSC-Light-ui.ttf')
 
-    font = utils.open_font(utils.DOWNLOAD_DIR + '/SarasaUiSC-Light.ttf')
+    font = utils.open_font(utils.source_font('sc', 'Light'))
     utils.remove_gasp(font)
     utils.set_cleartype(font)
     utils.set_yahei_light_names(font)
@@ -33,9 +33,9 @@ def gen_yahei_light_sc():
     font.generateTtc(utils.OUTPUT_DIR_SC + '/msyhl.ttc', font_ui, ttcflags = ('merge'), layer = 1)
 
 def gen_yahei_bold_sc():
-    fs.copy(utils.DOWNLOAD_DIR + '/SarasaUiSC-Bold.ttf', utils.DOWNLOAD_DIR + '/SarasaUiSC-Bold-ui.ttf')
+    fs.copy(utils.source_font('sc', 'Bold'), utils.DOWNLOAD_DIR + '/SarasaUiSC-Bold-ui.ttf')
 
-    font = utils.open_font(utils.DOWNLOAD_DIR + '/SarasaUiSC-Bold.ttf')
+    font = utils.open_font(utils.source_font('sc', 'Bold'))
     utils.remove_gasp(font)
     utils.set_cleartype(font)
     utils.set_yahei_bold_names(font)

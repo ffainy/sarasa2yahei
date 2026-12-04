@@ -3,9 +3,9 @@ import shutil as fs
 
 
 def gen_simsun_sc():
-    fs.copy(utils.DOWNLOAD_DIR + '/SarasaUiSC-Regular.ttf', utils.DOWNLOAD_DIR + '/SarasaUiSC-Regular-new.ttf')
+    fs.copy(utils.source_font('sc', 'Regular'), utils.DOWNLOAD_DIR + '/SarasaUiSC-Regular-new.ttf')
 
-    font = utils.open_font(utils.DOWNLOAD_DIR + '/SarasaUiSC-Regular.ttf')
+    font = utils.open_font(utils.source_font('sc', 'Regular'))
     utils.remove_gasp(font)
     utils.set_cleartype(font)
     utils.set_simsun_names(font)
@@ -18,7 +18,7 @@ def gen_simsun_sc():
     font.generateTtc(utils.OUTPUT_DIR_SC + '/simsun.ttc', font_ui, ttcflags = ('merge'), layer = 1)
 
 def gen_simsun_ext_sc():
-    font = utils.open_font(utils.DOWNLOAD_DIR + '/SarasaUiSC-Regular.ttf')
+    font = utils.open_font(utils.source_font('sc', 'Regular'))
     utils.remove_gasp(font)
     utils.set_cleartype(font)
     utils.set_simsun_ext_names(font)
